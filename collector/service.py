@@ -92,6 +92,10 @@ def initialize():
         for row in c.execute("SELECT id,text FROM posts WHERE text_hash='' OR text_hash IS NULL").fetchall():
             c.execute('UPDATE posts SET text_hash=?,link_only=? WHERE id=?',
               (hashlib.sha256(row['text'].encode()).hexdigest(),int(not has_story_text(row['text'])),row['id']))
+        # Build the source-count indexes after backfilling feed_eligible and link_only.
+        c.execute('''CREATE INDEX IF NOT EXISTS video_source_unseen ON videos(source_id,format)
+                     WHERE feed_eligible=1 AND seen=0''')
+        c.execute('CREATE INDEX IF NOT EXISTS post_source_story ON posts(source_id) WHERE link_only=0')
         if not c.execute("SELECT 1 FROM meta WHERE key='seeded'").fetchone():
             for s in json.loads(pathlib.Path(__file__).with_name('seed.json').read_text(encoding='utf-8')):
                 c.execute('INSERT OR IGNORE INTO sources(platform,handle,title,channel_id,mode) VALUES(?,?,?,?,?)',

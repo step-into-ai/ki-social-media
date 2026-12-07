@@ -90,6 +90,29 @@ class CollectorTests(unittest.TestCase):
                  'raw':{'images':['https://pbs.twimg.com/media/sample.jpg','https://evil.example/track.jpg'],
                         'auth_token':'should-never-be-saved'}}]
 
+    def test_source_counts_after_index_upgrade(self):
+        with s.db() as c:
+            c.execute('DROP INDEX IF EXISTS video_source_unseen')
+            c.execute('DROP INDEX IF EXISTS post_source_story')
+        s.save_success(self.source,[self.video('v'+str(i),'long') for i in range(6)]+[self.video('short','short')],{},[])
+        source=self.x_source()
+        posts=s.parse_x_items(self.x_items(),source['handle'])
+        s.save_success(source,posts+[{**posts[0],'external_id':'link','text':'https://example.org'}],{},[])
+        with s.db() as c:
+            c.execute("UPDATE sources SET mode='long' WHERE id=?",(self.ident,))
+            c.execute("UPDATE videos SET seen=1,favorite=1 WHERE external_id='v0'")
+            c.execute('UPDATE posts SET seen=1')
+        before=s.sources()
+        self.assertEqual([(r['video_count'],r['post_count']) for r in before],[(4,0),(0,1)])
+        s.initialize()
+        self.assertEqual(s.sources(),before)
+        with s.db() as c:
+            for table,index in [('videos','video_source_unseen'),('posts','post_source_story')]:
+                self.assertIn(index,{r['name'] for r in c.execute('PRAGMA index_list('+table+')')})
+            self.assertEqual(tuple(c.execute("SELECT seen,favorite FROM videos WHERE external_id='v0'").fetchone()),(1,1))
+            c.execute("UPDATE videos SET seen=0 WHERE external_id='v0'")
+        self.assertEqual(s.sources()[0]['video_count'],5)
+
     def test_x_pinned_posts_have_actual_date_and_media_is_allowlisted(self):
         posts=s.parse_x_items(self.x_items(),'kimmonismus')
         self.assertEqual(posts[0]['published_at'][:10],'2026-11-16')
